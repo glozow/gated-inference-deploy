@@ -1,31 +1,40 @@
-# Tinfoil Container Configuration
-# This file will be auto-populated when you deploy via the Tinfoil dashboard.
-# You can also edit it manually - see docs at https://docs.tinfoil.sh/containers/config
+# Tinfoil deployment config for gated-inference-rs.
 #
-# After creating this repo from the template:
-# 1. Go to https://dash.tinfoil.sh and create a new container
-# 2. Provide this repository URL and your container details
-# 3. This file will be automatically updated with your deployment settings
+# Image is produced by the GHA workflow that builds from the
+# gated-inference-rs repo and pushes to ghcr.io. Tinfoil matches the
+# Sigstore bundle by image measurement (the sha256 digest below), so
+# this file's tag is just a human marker — the digest is authoritative.
 #
-# For updates: edit this file, commit, and push a new tag (e.g., v2)
+# Trust model recap (see /Users/gz/verification/CLAUDE.md):
+#   The server pins AUTHORIZED_PUBKEY at startup. Every /generate request
+#   must carry a payload signed by the matching private key (ECDSA over
+#   secp256k1 on SHA256(canonical_json(payload))). The LLM only runs
+#   after that check + timestamp freshness + nonce replay protection
+#   pass. The server also signs its own response with a boot-ephemeral
+#   key exposed at /pubkey, so archived blobs can be re-verified offline.
 
 cvm-version: 0.7.5
-cpus: 2
-memory: 8192
 
-# Container configuration
-# Note: image must include SHA256 hash (e.g., image:tag@sha256:abc123...)
+# Sized to match the sibling gated-inference service running Qwen2.5-0.5B
+# (q4, ~500 MB weights baked into the image at /models/main.gguf).
+# Bump if swapping in a larger model.
+cpus: 4
+memory: 16384
+
 containers:
-  - name: "app"
-    image: "your-image:tag@sha256:..."
+  - name: "gated-inference-rs"
+    image: "ghcr.io/glozow/gated-inference-rs@sha256:4c72b8344e2ad8ce02263dd09f80cdf8f4cdb4683b44f0ca1860d08e20d4514f"
     env:
-      - LOG_LEVEL: "info"
-    secrets:
-      - API_KEY
-    command: ["--port", "8000"]
+      # 33-byte SEC1 compressed secp256k1 pubkey, hex.
+      # The matching private key lives offline with the request signer; bound
+      # into the attested config on purpose so auditors can verify authorization
+      # from the Sigstore bundle alone.
+      - AUTHORIZED_PUBKEY: "02a05a5c7ab7d13afb20ff2c2be3f06dbf64f5104e82c60e6610efb80b2554c3ac"
+      # LLM_MODEL_PATH, PORT, RUST_LOG default from the Dockerfile; override here if needed.
 
-# Shim configuration (adjust upstream-port and paths to match your container)
 shim:
-  upstream-port: 8000
+  upstream-port: 8080
   paths:
+    - /generate
+    - /pubkey
     - /health
